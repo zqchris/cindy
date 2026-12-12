@@ -1,4 +1,4 @@
-import { scheduledPreviewRun, isSilentGroupRun } from './scheduledGroupPreview.js';
+import { createSilentGroupRunLookup, scheduledPreviewRun } from './scheduledGroupPreview.js';
 import { imRouteColumns, isBoundInboxSession } from '../hook-control/inboxBinding.js';
 import path from 'node:path';
 import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
@@ -495,7 +495,7 @@ export async function queryVisibleTaskInboxRows(
       projectDir: sessions.projectDir,
       remoteHostId: sessions.remoteHostId,
       summary: includeContent ? sessions.summary : sql<null>`NULL`,
-      scheduledPreviewRun: includeContent ? scheduledPreviewRun : sql<null>`NULL`,
+      scheduledPreviewRun: includeContent ? scheduledPreviewRun(false) : sql<null>`NULL`,
       listPreview: includeContent ? sessions.listPreview : sql<null>`NULL`,
       pinnedAt: sessions.pinnedAt,
       snoozedUntil: sessions.snoozedUntil,
@@ -599,6 +599,7 @@ export async function projectTaskInboxView<V extends TaskInboxViewMode = TaskInb
   const needle = input.query?.trim().toLowerCase() ?? '';
   const nowMs = (deps.now ?? Date.now)();
   const followingIds = deps.followingSessionIds;
+  const isSilentGroupRun = createSilentGroupRunLookup();
   const teammateFiltered = Boolean(input.teammateId?.trim());
   const offset = input.cursor !== undefined ? (decodeTaskInboxCursor(input.cursor) ?? 0) : 0;
 
