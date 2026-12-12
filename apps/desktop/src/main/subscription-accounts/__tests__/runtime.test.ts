@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10612,6 +10612,25 @@ it('allocates a distinct managed history home across symlink aliases and omits h
     expect(keyringOnly?.account?.configDir).toBe(externalHome);
     expect(keyringOnly?.account?.historyDir).toBeUndefined();
     keyringOnly?.release();
+
+    writeFileSync(path.join(externalHome, 'config.toml'), 'cli_auth_credentials_store = "keyring"\n');
+    const keyringConfigured = await acquireSubscriptionAccount('openai', 'gpt-6', []);
+    expect(keyringConfigured?.account?.configDir).toBe(externalHome);
+    expect(keyringConfigured?.account?.historyDir).toBeUndefined();
+    keyringConfigured?.release();
+
+    writeFileSync(path.join(externalHome, 'config.toml'), 'cli_auth_credentials_store = "file"\n');
+    h.tokens.mockResolvedValueOnce({
+      accessToken: 'stale-file-token',
+      chatgptAccountId: externalHome,
+      identity: 'stale-file@example.test',
+      canDispatch: () => true,
+    });
+    const identityMismatch = await acquireSubscriptionAccount('openai', 'gpt-6', []);
+    expect(identityMismatch?.account?.configDir).toBe(externalHome);
+    expect(identityMismatch?.account?.historyDir).toBeUndefined();
+    identityMismatch?.release();
+    rmSync(path.join(externalHome, 'config.toml'), { force: true });
 
     let resolveTokens!: (value: { chatgptAccountId: string; canDispatch: () => boolean }) => void;
     h.tokens.mockImplementationOnce(() => new Promise((resolve) => { resolveTokens = resolve; }));

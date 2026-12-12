@@ -10358,7 +10358,7 @@ describe('CodexAgent MCP thread context hooks', () => {
       expect(createdStdioOptions[2].env?.CODEX_HOME).toBe(sharedHome);
       expect(prepareCodexSkills.mock.calls).toEqual([
         [cindyHome, externalHome],
-        [sharedHome, externalHome],
+        [sharedHome, undefined],
       ]);
       await resumedShared.close();
 
@@ -10380,7 +10380,7 @@ describe('CodexAgent MCP thread context hooks', () => {
       expect(createdStdioOptions[3].env?.CODEX_HOME).toBe(appHistoryHome);
       expect(prepareCodexSkills.mock.calls).toEqual([
         [cindyHome, externalHome],
-        [sharedHome, externalHome],
+        [sharedHome, undefined],
         [appHistoryHome, externalHome],
       ]);
       await appSession.close();
@@ -10429,7 +10429,7 @@ describe('CodexAgent MCP thread context hooks', () => {
     });
     deps.auth.getAuthEnv = async () => ({ CODEX_HOME: externalHome });
     let archived = true;
-    const seenMethods: Array<{ method: string; path?: unknown }> = [];
+    const seenMethods: Array<{ method: string; path?: unknown; sandbox?: unknown }> = [];
     MockCodexTransport.onCreate = (transport) => {
       transport.setMockResponse('initialize', { result: { userAgent: 'codex/0.160.0', codexHome: cindyHome } });
       transport.setMockResponse('config/read', {
@@ -10440,7 +10440,7 @@ describe('CodexAgent MCP thread context hooks', () => {
       transport.writeLine = async (line: string) => {
         const req = JSON.parse(line) as { id?: number | string; method?: string; params?: Record<string, unknown> };
         if (req.id !== undefined && req.method) {
-          seenMethods.push({ method: req.method, path: req.params?.path });
+          seenMethods.push({ method: req.method, path: req.params?.path, sandbox: req.params?.sandbox });
           if (req.method === Method.ThreadResume) {
             transport.lines.push(line);
             transport.emitMockLine({
@@ -10477,6 +10477,14 @@ describe('CodexAgent MCP thread context hooks', () => {
                   message: `session ${sourceId} is archived. Run \`codex unarchive ${sourceId}\` to unarchive it first.`,
                 },
               });
+            } else if (!req.params?.sandbox) {
+              transport.emitMockLine({
+                id: req.id,
+                error: {
+                  code: -32600,
+                  message: 'failed to load configuration: Could not load saved permission profile `external-custom`: default_permissions requires a `[permissions]` table.',
+                },
+              });
             } else {
               transport.emitMockLine({ id: req.id, result: { thread: { id: '0199ae4e-d6b0-7755-a755-66754cd7a902', path: childPath } } });
             }
@@ -10504,9 +10512,10 @@ describe('CodexAgent MCP thread context hooks', () => {
         sourceCodexHome: externalHome,
       });
       expect(seenMethods.filter(m => [Method.ThreadResume, 'thread/unarchive', Method.ThreadFork].includes(m.method))).toEqual([
-        { method: Method.ThreadFork, path: archivedCopy },
-        { method: 'thread/unarchive', path: undefined },
-        { method: Method.ThreadFork, path: restoredCopy },
+        { method: Method.ThreadFork, path: archivedCopy, sandbox: undefined },
+        { method: 'thread/unarchive', path: undefined, sandbox: undefined },
+        { method: Method.ThreadFork, path: restoredCopy, sandbox: undefined },
+        { method: Method.ThreadFork, path: restoredCopy, sandbox: 'read-only' },
       ]);
     } finally {
       MockCodexTransport.onCreate = null;

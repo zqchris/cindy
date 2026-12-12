@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { parse as parseToml } from 'smol-toml';
 import { hasSamePoolReplacement } from './sessionAccountReplacement.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { clearCodexModelSnapshot, readSavedCodexModelAccount, restoreCodexModelSnapshot, saveCodexModelSnapshot } from './codexModelSnapshot.js';
@@ -9,7 +10,7 @@ import { subscriptionImageModelId } from '../cindy-media/sharedSubscriptionImage
 import { getActiveAppSession } from '../appSessionState.js';
 import { legacyCodexAccountHome } from '../maker-host/codex-account-path.js';
 import { getCodexHome } from '../maker-host/codex-home-path.js';
-import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { mkdir, readFile, readdir } from 'node:fs/promises';
 import { hardenLocalCredentialDirectory } from '../security/localCredentialDirProtection.js';
 import { type AuthState, type NativeSubscriptionAccount } from '@cindy/maker-core';
@@ -684,6 +685,43 @@ function samePhysicalPath(a: string, b: string): boolean {
     const statA = statSync(a, { bigint: true });
     const statB = statSync(b, { bigint: true });
     return statA.ino !== 0n && statA.dev === statB.dev && statA.ino === statB.ino;
+  } catch {
+    return false;
+  }
+}
+
+function isFileBackedCodexCredentialStore(directory: string): boolean {
+  const readStore = (filePath: string): { store?: unknown; profile?: string; missing?: boolean } => {
+    let text: string;
+    try {
+      text = readFileSync(filePath, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { missing: true };
+      throw error;
+    }
+    const parsed = parseToml(text) as Record<string, unknown>;
+    const profileName = typeof parsed.profile === 'string' && parsed.profile.trim().length > 0
+      ? parsed.profile.trim()
+      : undefined;
+    const profiles = parsed.profiles && typeof parsed.profiles === 'object'
+      ? (parsed.profiles as Record<string, unknown>)
+      : undefined;
+    const profileTable = profileName && profiles?.[profileName] && typeof profiles[profileName] === 'object'
+      ? (profiles[profileName] as Record<string, unknown>)
+      : undefined;
+    return {
+      store: profileTable?.cli_auth_credentials_store ?? parsed.cli_auth_credentials_store,
+      profile: profileName,
+    };
+  };
+  try {
+    const root = readStore(path.join(directory, 'config.toml'));
+    let effectiveStore = root.store;
+    if (root.profile && !root.profile.includes('/') && !root.profile.includes('\\') && !root.profile.includes('..')) {
+      const layered = readStore(path.join(directory, `${root.profile}.config.toml`));
+      if (!layered.missing && layered.store !== undefined) effectiveStore = layered.store;
+    }
+    return effectiveStore === undefined || effectiveStore === 'file';
   } catch {
     return false;
   }
@@ -3463,9 +3501,29 @@ export async function acquireSubscriptionAccount(
     ? isolatedCodexHistoryDir(provider, selected, accountConfigDir)
     : undefined;
   if (accountHistoryDir && accountConfigDir) {
-    const bridged = await readNativeCodexTokens(accountConfigDir)
-      .then(tokens => tokens.canDispatch())
-      .catch(() => false);
+    const fileBackedStore = isFileBackedCodexCredentialStore(accountConfigDir);
+    const bridged = fileBackedStore
+      ? await readNativeCodexTokens(accountConfigDir)
+          .then((tokens) => {
+            if (!tokens.canDispatch()) return false;
+            const accountEntry = readPool(provider)?.accounts.find((a) => a.id === selected);
+            const linked = accountEntry?.linkedLogin;
+            if (linked?.accountKey
+              && codexAccountDisplayKey(linked.identity, tokens.chatgptAccountId) !== linked.accountKey) {
+              return false;
+            }
+            const probedIdentity = (
+              state.cache.get(key)?.auth.identity
+              ?? linked?.identity
+              ?? accountEntry?.lastConfirmedIdentity
+            )?.trim().toLowerCase();
+            if (probedIdentity && tokens.identity && tokens.identity.trim().toLowerCase() !== probedIdentity) {
+              return false;
+            }
+            return true;
+          })
+          .catch(() => false)
+      : false;
     try {
       assertCurrent();
     } catch (error) {

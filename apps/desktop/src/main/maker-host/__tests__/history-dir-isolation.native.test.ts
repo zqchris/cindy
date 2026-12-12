@@ -202,7 +202,8 @@ describe.skipIf(!binaryPath)('CodexAgent external subscription historyDir isolat
       );
       const customRolloutBody = beforeFork
         .replaceAll(handle.id, customArchivedId)
-        .replace(/"model_provider":"[^"]+"/, '"model_provider":"unconfigured_external_provider"');
+        .replace(/"model_provider":"[^"]+"/, '"model_provider":"unconfigured_external_provider"')
+        .replace(/"active_permission_profile":\{"id":"[^"]+"\}/g, '"active_permission_profile":{"id":"external-custom-profile"}');
       await fs.mkdir(path.dirname(externalArchivedRollout), { recursive: true });
       await fs.writeFile(externalArchivedRollout, customRolloutBody);
       const customForkHome = path.join(root, 'custom-archived-fork-home');

@@ -5176,7 +5176,11 @@ assertRouteCurrent();
               && path.resolve(sessionStorage.historyHome) === path.resolve(subscriptionSourceHome))),
         );
         if (!isExternalSourceHome) {
-          await this.deps.prepareCodexSkills(initResp.codexHome, subscriptionSourceHome);
+          const isAccountScopedHome = Boolean(
+            (subscriptionHistoryHome && path.resolve(initResp.codexHome) === path.resolve(subscriptionHistoryHome))
+            || (localApplicationHome !== undefined && path.resolve(initResp.codexHome) === path.resolve(localApplicationHome)),
+          );
+          await this.deps.prepareCodexSkills(initResp.codexHome, isAccountScopedHome ? subscriptionSourceHome : undefined);
           assertCurrentHost('Skill projection refresh');
         }
         const refreshed = await this.listSkillsForHost(host, opts.workingDir, true, CRITICAL_THREAD_RPC_TIMEOUT_MS);
@@ -14700,14 +14704,23 @@ assertRouteCurrent();
               const send = () => {
                 const forkParams = buildParams();
                 return sendRaw(forkParams).catch((error: unknown) => {
-                  if (!opts.workingDir || !supportsCodexReadonlyReferenceDirs(initResp.userAgent)
-                    || !(error instanceof AppServerResponseError) || error.code !== -32600
-                    || !error.message.includes(`Could not load saved permission profile \`${READONLY_REFERENCES_PERMISSION_PROFILE}\``)
-                    || !error.message.includes('default_permissions requires a `[permissions]` table')) throw error;
-                  return sendRaw({
-                    ...forkParams,
-                    config: { ...forkParams.config, ...readonlyReferencesConfig(opts.workingDir) },
-                  });
+                  if (!(error instanceof AppServerResponseError) || error.code !== -32600) throw error;
+                  if (opts.workingDir && supportsCodexReadonlyReferenceDirs(initResp.userAgent)
+                    && error.message.includes(`Could not load saved permission profile \`${READONLY_REFERENCES_PERMISSION_PROFILE}\``)
+                    && error.message.includes('default_permissions requires a `[permissions]` table')) {
+                    return sendRaw({
+                      ...forkParams,
+                      config: { ...forkParams.config, ...readonlyReferencesConfig(opts.workingDir) },
+                    });
+                  }
+                  if (sourceCodexHome && preparedSourcePath && !guestCodexHome && !forkParams.sandbox
+                    && error.message.includes('Could not load saved permission profile')) {
+                    return sendRaw({
+                      ...forkParams,
+                      sandbox: 'read-only',
+                    });
+                  }
+                  throw error;
                 });
               };
               try {
