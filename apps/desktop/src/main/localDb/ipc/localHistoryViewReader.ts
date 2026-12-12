@@ -130,7 +130,7 @@ export function createReadMessagesList(ports: LocalHistoryReadPorts) {
     if (clearedAtMs !== null) conds.push(gt(messages.createdAt, clearedAtMs));
     const whereExpr = and(...conds);
 
-    const read = (remaining: number, cursor?: SQL) => db
+    const read = (batchLimit: number, cursor?: SQL) => db
       .select({
         ...getMessageSelectFields(),
         ...(outline ? { content: historyOutlineContent(), historyContentStamp: historyOutlineContentStamp() } : {}),
@@ -142,13 +142,13 @@ export function createReadMessagesList(ports: LocalHistoryReadPorts) {
         afterCursor ? asc(messages.createdAt) : desc(messages.createdAt),
         afterCursor ? asc(messageRowid) : desc(messageRowid),
       )
-      .limit(remaining);
+      .limit(batchLimit);
     const rows: Awaited<ReturnType<typeof read>> = [];
     let delivery: ReturnType<typeof readGroupRunDeliveries> | undefined;
     let cursor: SQL | undefined;
     while (rows.length < limit) {
-      const remaining = limit - rows.length;
-      const batch = await read(remaining, cursor);
+      const batchLimit = cursor ? Math.max(limit - rows.length, DEFAULT_LIMIT) : limit;
+      const batch = await read(batchLimit, cursor);
       for (const row of batch) {
         if (row.role === 'assistant' && row.content.includes(BOT_GROUP_NO_REPLY_SENTINEL)) {
           const message = messageToCamel(row);
@@ -160,8 +160,9 @@ export function createReadMessagesList(ports: LocalHistoryReadPorts) {
             && (delivery ??= readGroupRunDeliveries())(origin.runId)?.text === 'SILENT') continue;
         }
         rows.push(row);
+        if (rows.length === limit) break;
       }
-      if (batch.length < remaining || rows.length === limit) break;
+      if (batch.length < batchLimit || rows.length === limit) break;
       const last = batch[batch.length - 1];
       const compare = afterCursor ? gt : lt;
       cursor = or(compare(messages.createdAt, last.createdAt),

@@ -195,3 +195,41 @@ it('omits only confirmed silent group finals in previews and fills history pages
     sqlite.close();
   }
 });
+
+
+it('refills both history directions in batches across many hidden finals', async () => {
+  const sqlite = new Database(':memory:');
+  const sqlReads: string[] = [];
+  const db = drizzle(sqlite, { logger: { logQuery: query => sqlReads.push(query) } }) as unknown as DbClient['drizzle'];
+  const client = vi.spyOn(current, 'getDbClient').mockReturnValue({ drizzle: db } as DbClient);
+  const delivery = vi.spyOn(groupStore, 'readGroupRunDeliveries').mockReturnValue(id =>
+    id === 'quiet' ? { text: 'SILENT' } : undefined);
+  try {
+    for (const table of [sessions, messages]) {
+      sqlite.exec(`CREATE TABLE "${getTableName(table)}" (${Object.values(getTableColumns(table))
+        .map(column => `"${column.name}" ${column.getSQLType()}`).join(',')})`);
+    }
+    sqlite.exec("INSERT INTO sessions (id,status,updated_at,created_at) VALUES ('task','active',1,1)");
+    const insert = sqlite.prepare("INSERT INTO messages (id,client_id,session_id,role,content,agent_meta,created_at) VALUES (?,?,'task',?,?,?,1)");
+    const user = (id: string) => insert.run(id, id, 'user', JSON.stringify(id), null);
+    user('start');
+    user('left');
+    const meta = JSON.stringify({ origin: { kind: 'scheduler', scheduleId: 'check', runId: 'quiet' } });
+    for (let i = 0; i < 126; i++) {
+      const id = `silent-${i}`;
+      insert.run(id, id, 'assistant', 'NO_REPLY', meta);
+    }
+    user('right');
+    user('end');
+    const read = createReadMessagesList({});
+    for (const opts of [{ before: 'end' }, { after: 'start' }]) {
+      sqlReads.length = 0;
+      expect((await read('task', { limit: 2, ...opts })).map(row => row.id)).toEqual(['right', 'left']);
+      expect(sqlReads.filter(query => query.includes('order by')).length).toBe(4);
+    }
+  } finally {
+    delivery.mockRestore();
+    client.mockRestore();
+    sqlite.close();
+  }
+});

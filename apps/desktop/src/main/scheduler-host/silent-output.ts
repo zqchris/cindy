@@ -80,6 +80,7 @@ interface GroupOutput {
   messageId?: string;
   visible?: boolean;
   marker?: boolean;
+  visibleCodexDrafts?: Set<string>;
 }
 
 const groupOutputs = new Map<string, GroupOutput>();
@@ -124,12 +125,23 @@ export function projectScheduledGroupOutput(event: AgentEvent, flush: (pending: 
       output.pending = next;
       return null;
     }
+    if (event.source === 'codex' && messageId) {
+      if (final) {
+        const draftWasVisible = output.visibleCodexDrafts?.delete(messageId);
+        if (output.marker && draftWasVisible && data.isFullText === true) {
+          return { ...event, data: { ...data, text: '' } };
+        }
+      } else {
+        (output.visibleCodexDrafts ??= new Set()).add(messageId);
+      }
+    }
     return output.marker ? null : next;
   }
   if (event.type === 'done') {
     const result = typeof data?.result === 'string' ? data.result : data?.finalText;
     const marker = typeof result === 'string' ? result.trim() === BOT_GROUP_NO_REPLY_SENTINEL : output.marker;
     boundary();
+    output.visibleCodexDrafts?.clear();
     const status = (data?.raw as { status?: unknown } | undefined)?.status;
     const failed = event.source === 'codex' && (status === 'failed' || status === 'cancelled' || status === 'interrupted');
     if (marker && !failed && isSuccessfulAssistantReplyDoneData(data) && data?.cancelled !== true
