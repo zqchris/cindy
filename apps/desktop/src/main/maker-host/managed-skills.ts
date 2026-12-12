@@ -3,6 +3,7 @@ import {
   getActiveAppSession,
 } from '../appSessionState.js';
 import { withSharedGlobalSkillProjectionMutation } from '../authBoundaryQuarantine.js';
+import { getAppDataDir } from '../userDataPath.js';
 import { prepareCodexGlobalSkillsLinks } from './codex-global-skills.js';
 import {
   createManagedSkills,
@@ -25,6 +26,7 @@ export async function prepareCindyCodexSkills(codexHome: string, sourceCodexHome
     await prepareCodexGlobalSkillsLinks(codexHome, {
       sourceCodexHome,
       managedRoots: await cindyManagedSkillRoots(),
+      appDataDir: getAppDataDir(),
       managedSkills: await listCindyManagedSkills(),
     });
   });
