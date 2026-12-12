@@ -1,7 +1,10 @@
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { eq, getTableColumns, getTableName } from 'drizzle-orm';
-import { expect, it } from 'vitest';
+import * as groupStore from '../../scheduler-host/cindyGroupDeliveryStore';
+import * as current from '../client/current';
+import { createReadMessagesList } from '../ipc/localHistoryViewReader';
+import { expect, it, vi } from 'vitest';
 import { sessions, messages, taskTags, sessionTaskTags, orcaWorkers, orcaTeams, botSessionLinks, botProfiles, pluginTaskRequests, schedules, scheduleRuns, scheduleSessionLatestRuns } from '../schema';
 import { selectSessionListRows, selectOrdinarySessionListRows, flattenSessionReadRow, projectSessionReadResult } from '../sessionQueries';
 import type { DbClient } from '../client/DbClient';
@@ -134,4 +137,38 @@ it('lists existing group lanes in their companion project including private dige
         .toEqual({ id: 'owner', role: 'routine', routineId: 'daily-1' });
     }
   } finally { sqlite.close(); }
+});
+
+it('omits only confirmed silent group finals in previews and fills history pages across tied timestamps', async () => {
+  const sqlite = new Database(':memory:');
+  const db = drizzle(sqlite) as unknown as DbClient['drizzle'];
+  const client = vi.spyOn(current, 'getDbClient').mockReturnValue({ drizzle: db } as DbClient);
+  const delivery = vi.spyOn(groupStore, 'readGroupRunDeliveries').mockReturnValue(id =>
+    id === 'quiet' ? { text: 'SILENT' } : undefined);
+  try {
+    for (const table of [sessions, messages, taskTags, sessionTaskTags, orcaWorkers, orcaTeams, botSessionLinks, pluginTaskRequests]) {
+      sqlite.exec(`CREATE TABLE "${getTableName(table)}" (${Object.values(getTableColumns(table))
+        .map(column => `"${column.name}" ${column.getSQLType()}`).join(',')})`);
+    }
+    sqlite.exec("INSERT INTO sessions (id,status,updated_at,created_at,list_preview,list_preview_role) VALUES ('task','active',1,1,'NO_REPLY','assistant')");
+    const insert = sqlite.prepare("INSERT INTO messages (id,client_id,session_id,role,content,agent_meta,created_at) VALUES (?,?,'task',?,?,?,1)");
+    const meta = (runId: string) => JSON.stringify({ origin: { kind: 'scheduler', scheduleId: 'automation', runId }, turnCompleted: true });
+    insert.run('input', 'input', 'user', '"NO_REPLY"', meta('quiet'));
+    insert.run('code', 'code', 'assistant', '"`NO_REPLY`"', meta('quiet'));
+    insert.run('normal', 'normal', 'assistant', '"NO_REPLY"', meta('ordinary'));
+    insert.run('progress', 'progress', 'assistant', '"CI passed"', null);
+    insert.run('final', 'final', 'assistant', ' NO_REPLY ', meta('quiet'));
+    const [row] = await selectSessionListRows(db, eq(sessions.status, 'active'), 1);
+    expect(flattenSessionReadRow(row).listPreview).toBeNull();
+    const read = createReadMessagesList({});
+    const page = await read('task', { limit: 2, beforeTs: 2 });
+    expect(page.map(m => m.id)).toEqual(['progress', 'normal']);
+    expect((await read('task', { before: 'normal' })).map(m => m.id)).toEqual(['code', 'input']);
+    expect((await read('task', { after: 'normal' })).map(m => m.id)).toEqual(['progress']);
+    expect(sqlite.prepare('SELECT count(*) AS n FROM messages').get()).toEqual({ n: 5 });
+  } finally {
+    delivery.mockRestore();
+    client.mockRestore();
+    sqlite.close();
+  }
 });

@@ -1,3 +1,4 @@
+import { scheduledPreviewRun, isSilentGroupRun } from './scheduledGroupPreview.js';
 import { throwIpcError } from '../utils/ipcValidate.js';
 import { localAppToolPolicy } from '../local-agent/visibleSessions.js';
 import { historyCompanionJson, parseHistoryCompanion } from './historyCompanion';
@@ -69,6 +70,7 @@ export interface SessionListRow {
   archivedSchedule?: { id: string; name: string } | null;
   session: typeof sessions.$inferSelect;
   messageCount: number;
+  scheduledPreviewRun?: string | null;
   latestMessageExtract: string | null;
   latestMessageRole: string | null;
   orcaLeadSessionId?: string | null;
@@ -98,13 +100,15 @@ function sessionReadSelection(includePluginSession: boolean) {
         'tags_json',
       ),
     messageCount: SESSION_MESSAGE_COUNT_SQL,
+    scheduledPreviewRun,
     latestMessageExtract: LATEST_MSG_EXTRACT_SQL,
     latestMessageRole: LATEST_MSG_ROLE_SQL,
   };
 }
 
 export function flattenSessionReadRow(row: SessionListRow): SessionRowWithCount {
-  return { ...row.session, ...(row.archivedSchedule !== undefined ? { archivedSchedule: row.archivedSchedule } : {}), pluginSessionJson: row.pluginSessionJson,
+  return { ...row.session, ...(isSilentGroupRun(row.scheduledPreviewRun) ? { listPreview: null } : {}),
+    ...(row.archivedSchedule !== undefined ? { archivedSchedule: row.archivedSchedule } : {}), pluginSessionJson: row.pluginSessionJson,
     ...(row.imChannel ? { imChannel: row.imChannel } : {}),
     ...(row.orcaLeadSessionId ? { orcaLeadSessionId: row.orcaLeadSessionId } : {}),
     companion: parseHistoryCompanion(row.companionJson),
